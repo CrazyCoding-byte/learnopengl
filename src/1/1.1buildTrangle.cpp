@@ -63,9 +63,25 @@ int main()
     unsigned int fragementsShader = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(fragementsShader, 1, &fragmentShaderSource, NULL);
     glCompileShader(fragementsShader);
-    //create shader program 创建一个着色器程序对象
+    // create shader program 创建一个着色器程序对象
     unsigned int shaderProgram = glCreateProgram();
-    
+    glAttachShader(shaderProgram, fragementsShader);
+    glAttachShader(shaderProgram, vertexShader);
+    glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
+    if (!success)
+    {
+        glGetProgramInfoLog(shaderProgram, 512, NULL, infoLog);
+        std::cout << "ERROR::SHADER::PROGRAM::LINKING_FAILED\n"
+                  << infoLog << std::endl;
+    }
+    // 激活着色器程序
+    glUseProgram(shaderProgram);
+    // 删除着色器顶点对象
+    glDeleteShader(vertexShader);
+    // 删除着色器片段对象
+    glDeleteShader(fragementsShader);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,3 * sizeof(float),(void*)0);
+    glEnableVertexAttribArray(0);
     return 0;
 }
 

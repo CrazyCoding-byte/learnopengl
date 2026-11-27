@@ -22,7 +22,7 @@ target_include_directories(glew PUBLIC lib/glew/include)
 target_compile_definitions(glew PUBLIC GLEW_STATIC)  # 静态编译宏（Windows可选）
 
 # ===== 定义可执行文件 =====
-add_executable(${PROJECT_NAME} src/1.0buildDemo.cpp)
+add_executable(${PROJECT_NAME} src/1/1.0buildDemo.cpp)
 
 # ===== 头文件目录 =====
 target_include_directories(${PROJECT_NAME} PUBLIC
