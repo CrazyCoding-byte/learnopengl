@@ -4,14 +4,14 @@
     {
       "name": "default",
       "displayName": "默认配置",
-      "generator": "MinGW Makefiles", 
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_COMPILER": "C:/mingw64/bin/g++.exe",  
+        "CMAKE_CXX_COMPILER": "C:/mingw64/bin/g++.exe",
         "CMAKE_C_COMPILER": "C:/mingw64/bin/gcc.exe",
-        "CMAKE_MAKE_PROGRAM": "C:/mingw64/bin/mingw32-make.exe" 
+        "CMAKE_MAKE_PROGRAM": "C:/mingw64/bin/mingw32-make.exe"
+      }
     }
-  }
   ]
 }
