@@ -1,91 +1,281 @@
 #include <iostream>
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-using namespace std;
 
 const unsigned int SCR_WIDTH = 800;
 const unsigned int SCR_HEIGHT = 600;
-void framebuffer_size_callback();
-void processInput(GLFWwindow *window);
-// 顶点着色器:接受每个顶点的位置
-const char *vertxShaderSource =
+
+// 顶点着色器：GPU 对每个顶点执行一次。
+// location 0 接收位置，location 1 接收颜色；aPos/aColor 的数据来源由 VAO 配置。
+const char *vertexShaderSource =
     "#version 330 core\n"
-    "layout (location=0) in vec3 apos;\n"
-    "void main\n"
+    "layout (location = 0) in vec3 aPos;\n"
+    "layout (location = 1) in vec3 aColor;\n" //顶点着色器的输入
+    "out vec3 vertexColor;\n"  //顶点着色器的输出 把这个颜色从顶点着色器传给下一阶段的接口变量。
+    "void main()\n"
     "{\n"
-    "   gl_Position=vec4(aPos,1.0);\n"
+    "    gl_Position = vec4(aPos, 1.0);\n"
+    "    vertexColor = aColor;\n"
     "}\n";
+
+// 片段着色器：对图形覆盖到的每个片段执行。
+// vertexColor 是光栅化阶段根据顶点颜色插值得到的值；
+// brightness 是 C++ 每次绘制时传入的统一亮度参数。
 const char *fragmentShaderSource =
     "#version 330 core\n"
+    "in vec3 vertexColor;\n"
+    "uniform float brightness;\n"
     "out vec4 FragColor;\n"
     "void main()\n"
     "{\n"
-    "FragColor=vec4(1.0,0.5,0.2,1.0);\n"
+    "    FragColor = vec4(vertexColor * brightness, 1.0);\n"
     "}\n";
-float vertices[] = {
-    -0.375f, 0.5f, 0.0f,  // 左上
-    -0.375f, -0.5f, 0.0f, // 左下
-    0.375f, 0.5f, 0.0f,   // 右上
-    0.375f, -0.5f, 0.0f   // 右下
+
+// 每个顶点由 6 个 float 组成，顺序为：位置 x、y、z，然后颜色 r、g、b。
+// 四个顶点按左上、左下、右上、右下排列，供 GL_TRIANGLE_STRIP 组成两个三角形。
+const float vertices[] = {
+    -0.375f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f, // top-left: red
+    -0.375f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f, // bottom-left: green
+     0.375f,  0.5f, 0.0f, 0.0f, 0.0f, 1.0f, // top-right: blue
+     0.375f, -0.5f, 0.0f, 1.0f, 1.0f, 0.0f  // bottom-right: yellow
 };
+
+// 函数声明：先告诉编译器这些函数的名称、参数和返回值类型，
+// 函数实现放在 main() 后面。
+void framebuffer_size_callback(GLFWwindow *window, int width, int height);
+void processInput(GLFWwindow *window);
+GLFWwindow *initializeWindow();
+GLuint compileShader(GLenum shaderType, const char *source, const char *stageName);
+GLuint createShaderProgram();
+void createSquareGeometry(GLuint &VAO, GLuint &VBO);
+void renderLoop(GLFWwindow *window, GLuint VAO, GLuint shaderProgram,
+                GLint brightnessLocation);
+
 int main()
 {
-    // 初始化GLFW 它负责创建窗口和处理窗口事件
-    if (!glfwInit())
+    // 第一步：创建窗口、OpenGL 上下文，并初始化 GLAD。
+    GLFWwindow *window = initializeWindow();
+    if (window == nullptr)
     {
-    std:
-        cerr << "Failed to initialize GLFW\n";
         return -1;
     }
-    // 请求创建OpenGL3.3 CoreProfile 窗口
+
+    // 第二步：分别编译顶点/片段着色器，再链接成绘制时使用的程序。
+    GLuint shaderProgram = createShaderProgram();
+    if (shaderProgram == 0)
+    {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return -1;
+    }
+
+    // uniform 变量名由着色器定义；查询它在此程序中的位置，之后才能从 C++ 传值。
+    GLint brightnessLocation = glGetUniformLocation(shaderProgram, "brightness");
+    if (brightnessLocation == -1)
+    {
+        std::cerr << "Uniform 'brightness' was not found\n";
+        glDeleteProgram(shaderProgram);
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return -1;
+    }
+
+    // 第三步：创建正方形的 VAO/VBO，并配置位置和颜色两种顶点属性。
+    // GLuint 是 OpenGL 对象编号；用引用参数让函数把生成的编号写回这里。
+    GLuint VAO = 0;
+    GLuint VBO = 0;
+    createSquareGeometry(VAO, VBO);
+
+    renderLoop(window, VAO, shaderProgram, brightnessLocation);
+
+    // 第五步：释放本程序创建的 OpenGL 对象和 GLFW 窗口资源。
+    glDeleteVertexArrays(1, &VAO);
+    glDeleteBuffers(1, &VBO);
+    glDeleteProgram(shaderProgram);
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}
+
+GLFWwindow *initializeWindow()
+{
+    // GLFW 管理窗口、OpenGL 上下文和输入事件；初始化失败就无法继续。
+    if (!glfwInit())
+    {
+        std::cerr << "Failed to initialize GLFW\n";
+        return nullptr;
+    }
+
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow *window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "OpenGL Square", nullptr, nullptr);
+
+    // 创建窗口。最后两个 nullptr 表示窗口模式而非全屏，且不与其他窗口共享上下文。
+    GLFWwindow *window =
+        glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "OpenGL Square", nullptr, nullptr);
     if (window == nullptr)
     {
         std::cerr << "Failed to create GLFW window\n";
         glfwTerminate();
-        return -1;
+        return nullptr;
     }
-    // 让这个窗口的opengl上下文成为当前上下文
+
+    // 让此窗口的 OpenGL 上下文成为当前上下文，后续 OpenGL 调用作用于它。
     glfwMakeContextCurrent(window);
-    // 注册窗口尺寸变化回调
+    // 注册回调：framebuffer 尺寸变化时，GLFW 会调用该函数更新视口。
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-    // 加载 OpenGL 函数
+
+    // GLAD 根据当前上下文加载 OpenGL 函数指针；必须在上下文创建并设为当前之后。
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
         std::cerr << "Failed to initialize GLAD\n";
+        glfwDestroyWindow(window);
         glfwTerminate();
-        return -1;
+        return nullptr;
     }
-    // 设置初始绘图区域,使用framebuffer的实际像素尺寸
+
+    // 回调处理之后的尺寸变化；这里单独设置启动时的初始视口。
     int framebufferWidth;
     int framebufferHeight;
     glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
-    // 创建VAO和VBO
-    unsigned int VAO;
-    unsigned int VBO;
+
+    return window;
+}
+
+GLuint compileShader(GLenum shaderType, const char *source, const char *stageName)
+{
+    // 创建指定类型的着色器对象，把 GLSL 源码交给 OpenGL 并编译。
+    GLuint shader = glCreateShader(shaderType);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint success;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (!success)
+    {
+        // 编译失败时读取该着色器自己的日志，便于定位 GLSL 错误。
+        char infoLog[512];
+        glGetShaderInfoLog(shader, sizeof(infoLog), nullptr, infoLog);
+        std::cerr << stageName << " shader compilation failed:\n"
+                  << infoLog << '\n';
+        glDeleteShader(shader);
+        return 0;
+    }
+
+    return shader;
+}
+
+GLuint createShaderProgram()
+{
+    // 顶点着色器负责处理顶点；片段着色器负责输出片段颜色。
+    GLuint vertexShader =
+        compileShader(GL_VERTEX_SHADER, vertexShaderSource, "Vertex");
+    if (vertexShader == 0)
+    {
+        return 0;
+    }
+
+    GLuint fragmentShader =
+        compileShader(GL_FRAGMENT_SHADER, fragmentShaderSource, "Fragment");
+    if (fragmentShader == 0)
+    {
+        glDeleteShader(vertexShader);
+        return 0;
+    }
+
+    // 两个阶段都编译成功后，才能将它们链接成一个绘制程序。
+    GLuint shaderProgram = glCreateProgram();
+    glAttachShader(shaderProgram, vertexShader);
+    glAttachShader(shaderProgram, fragmentShader);
+    glLinkProgram(shaderProgram);
+
+    GLint success;
+    glGetProgramiv(shaderProgram, GL_LINK_STATUS, &success);
+    if (!success)
+    {
+        // 链接失败日志属于 program，而不是某个单独的 shader。
+        char infoLog[512];
+        glGetProgramInfoLog(shaderProgram, sizeof(infoLog), nullptr, infoLog);
+        std::cerr << "Shader program linking failed:\n"
+                  << infoLog << '\n';
+        glDeleteProgram(shaderProgram);
+        shaderProgram = 0;
+    }
+
+    // 链接成功后，程序对象已包含编译结果，可以删除临时 shader 对象。
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+    return shaderProgram;
+}
+
+void createSquareGeometry(GLuint &VAO, GLuint &VBO)
+{
+    // VAO 保存顶点属性的读取配置；VBO 保存实际的顶点数字。
     glGenVertexArrays(1, &VAO);
     glGenBuffers(1, &VBO);
-    // 把顶点数组数据复制到VBO,并记录读取格式
+
     glBindVertexArray(VAO);
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
+    // 将 CPU 数组复制到当前绑定的 VBO；sizeof 给出总字节数。
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    // 属性0,对应aPos:每个顶点读3个float
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+
+    // 一个顶点包含 6 个 float：位置 3 个，颜色 3 个。
+    // stride 是相邻顶点起点之间的字节数。
+    const GLsizei stride = 6 * sizeof(float);
+
+    // 属性 0 对应着色器的 aPos：从每组开头读取 3 个 float。
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
     glEnableVertexAttribArray(0);
 
-    // 创建并编译顶点着色器
-    unsigned int vertexShader = glCreateShader(GL_VERTEX_SHADER);
-    glShaderSource(vertexShader, 1, &vertxShaderSource, nullptr);
-    glCompileShader(vertexShader);
-    int success;
-    char infoLog[512];
-    glGetShaderiv(vertexShader, GL_COMPILE_STATUS, &success);
+    // 属性 1 对应 aColor：跳过位置的 3 个 float，再读取颜色的 3 个 float。
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride,
+                          (void *)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    // VAO 已记录配置，解除绑定便于避免后续误改；绘制前会重新绑定它。
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
+
+void renderLoop(GLFWwindow *window, GLuint VAO, GLuint shaderProgram,
+                GLint brightnessLocation)
+{
+    // 一帧一帧绘制，直到收到窗口关闭请求。
+    while (!glfwWindowShouldClose(window))
+    {
+        // 处理按键等输入。
+        processInput(window);
+
+        // 设置清屏颜色，并清除上一帧的颜色缓冲区。
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        // 选择着色器程序，设置本次绘制统一使用的亮度。
+        glUseProgram(shaderProgram);
+        glUniform1f(brightnessLocation, 0.5f);
+        // 绑定正方形顶点配置；三角形带使用 4 个顶点组成两个三角形。
+        glBindVertexArray(VAO);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+        // 显示后台缓冲区画好的图像，并处理窗口系统事件。
+        glfwSwapBuffers(window);
+        glfwPollEvents();
+    }
+}
+
+void processInput(GLFWwindow *window)
+{
+    // GLFW_PRESS 表示 ESC 当前处于按下状态；设置关闭标记后循环会结束。
+    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+    {
+        glfwSetWindowShouldClose(window, true);
+    }
+}
+
 void framebuffer_size_callback(GLFWwindow *window, int width, int height)
 {
+    // framebuffer 尺寸变化后，让 OpenGL 视口覆盖新的整个绘图区域。
     glViewport(0, 0, width, height);
 }
